@@ -58,6 +58,7 @@ svg text{fill:var(--ink2);font:11px var(--f-texte)}
 a{color:var(--elec)}
 #tip{position:fixed;pointer-events:none;background:var(--ink);color:var(--surface);font-size:12px;padding:6px 8px;border-radius:6px;opacity:0;max-width:280px;z-index:20}
 .attente{color:var(--ink2);font-style:italic}
+select{font:inherit;color:var(--ink);background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:4px 8px}
 @media (prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
 </style>
 </head>
@@ -88,7 +89,7 @@ a{color:var(--elec)}
       </div>
       <div class="resultat" id="simRes"><span class="attente">En attente de la météo…</span></div>
     </div></section>
-  <section id="usages"><h2>Où part l'électricité</h2><p class="sub" id="usagesTxt"></p><div id="usages1"></div><div id="usages2"></div><div id="usages3"></div></section>
+  <section id="usages"><h2>Où part l'électricité</h2><p class="sub" id="usagesTxt"></p><div id="usages1"></div><div id="usages2"></div><div id="usages3"></div><div id="usages4"></div></section>
   <section id="historique"><h2>Tout l'historique du compteur</h2><p class="sub" id="histoTxt"></p><div id="histoGraph"></div><div class="scroll" id="histoTab"></div></section>
   <section id="sobriete"><h2>Mon indice de sobriété</h2><p class="sub">Chaque semaine, la consommation réelle comparée à ce que la météo laissait prévoir. Sous 100 % : vous avez consommé moins que prévu pour le temps qu'il a fait.</p><div id="sobGraph"></div></section>
   <section id="compte"><h2>Mon compte</h2><div class="scroll" id="compteTab"></div><h3>Paiements reçus</h3><div class="scroll" id="paiements"></div><h3>Relevés mensuels</h3><div id="pdfs"></div></section>
@@ -121,9 +122,9 @@ const getJSON = async u => { const r = await fetch(u, { cache: 'no-store' }); if
 function barres(rows, { H = 220, unite = 'kWh', pasTick, max } = {}) {
   const W = 880, L = 44, B = H - 24;
   max = max || Math.max(5, ...rows.map(r => r.hi ?? r.v)) * 1.08;
-  const step = max > 600 ? 200 : max > 150 ? 50 : max > 60 ? 20 : max > 25 ? 10 : 5;
+  const step = max > 600 ? 200 : max > 150 ? 50 : max > 60 ? 20 : max > 25 ? 10 : max > 6 ? 5 : max > 2 ? 1 : max > 1 ? .5 : .25;
   let g = '';
-  for (let k = 0; k <= max; k += step) { const y = B - k / max * (B - 10); g += `<line x1="${L}" x2="${W}" y1="${y}" y2="${y}" stroke="var(--grid)"/><text x="${L - 6}" y="${y + 4}" text-anchor="end">${k}</text>` }
+  for (let k = 0; k <= max; k += step) { const y = B - k / max * (B - 10); g += `<line x1="${L}" x2="${W}" y1="${y}" y2="${y}" stroke="var(--grid)"/><text x="${L - 6}" y="${y + 4}" text-anchor="end">${k.toLocaleString('fr-FR')}</text>` }
   g += `<text x="0" y="10">${unite}</text>`;
   const bw = (W - L - 4) / rows.length, pas = pasTick || Math.ceil(rows.length / 14);
   rows.forEach((r, i) => {
@@ -287,6 +288,9 @@ async function demarrer() {
   } else { $('#anneeTxt').textContent = 'Projection indisponible pour le moment (météo injoignable).'; $('#simRes').textContent = 'Simulateur indisponible sans la météo.' }
 
   // ---------- usages (courbe de charge) ----------
+  // demi-heure c (0 à 47) du jour d : clé de courbe.json (horodatée à la FIN de la mesure), heure de début, heure de fin
+  const demi = (d, c) => { const h = (c + 1) / 2, fin = String(Math.floor(h)).padStart(2, '0') + (h % 1 ? ':30' : ':00');
+    return [c === 47 ? addD(d, 1) + ' 00:00' : `${d} ${fin}`, String(Math.floor(c / 2)).padStart(2, '0') + (c % 2 ? ':30' : ':00'), c === 47 ? '24:00' : fin] };
   if (dec) {
     const jc = [...new Set(dec.pts.filter(p => p.d.slice(11) !== '00:00').map(p => p.d.slice(0, 10)))].sort();
     const derniers = jc.slice(-7), sel = dec.pts.filter(p => derniers.includes(p.d.slice(0, 10)));
@@ -309,11 +313,23 @@ async function demarrer() {
     const jh = jc.slice(-28), cw = (W - 70) / 48, ch = 16;
     let hm = '';
     jh.forEach((d, r) => { hm += `<text x="0" y="${r * ch + 12}">${fr(d).slice(0, 5)}</text>`;
-      for (let c = 0; c < 48; c++) { const hh = String(Math.floor((c + 1) / 2)).padStart(2, '0') + ((c + 1) % 2 ? ':30' : ':00'); const key = c === 47 ? addD(d, 1) + ' 00:00' : `${d} ${hh}`; const v = C[key];
+      for (let c = 0; c < 48; c++) { const [key, , hh] = demi(d, c); const v = C[key];
         if (v == null) continue; const t = Math.min(v / 2800, 1);
-        hm += `<rect x="${70 + c * cw}" y="${r * ch}" width="${cw - 1}" height="${ch - 2}" rx="2" fill="color-mix(in oklab, var(--elec) ${Math.round(6 + t * 94)}%, var(--seq0))"${tip(`${fr(d)} ${c === 47 ? '24:00' : hh} : ${v} W`)}/>` } });
+        hm += `<rect x="${70 + c * cw}" y="${r * ch}" width="${cw - 1}" height="${ch - 2}" rx="2" fill="color-mix(in oklab, var(--elec) ${Math.round(6 + t * 94)}%, var(--seq0))"${tip(`${fr(d)} ${hh} : ${v} W`)}/>` } });
     for (let h = 0; h <= 21; h += 3) hm += `<text x="${70 + (h * 2) * cw}" y="${jh.length * ch + 13}">${h} h</text>`;
     $('#usages3').innerHTML = `<h3>Puissance demi-heure par demi-heure</h3><p class="sub">Clair : radiateur coupé. Foncé : radiateur, ballon et cuisson en même temps (jusqu'à ${Math.max(...sel.map(p => p.w))} W).</p><div class="scroll"><svg viewBox="0 0 ${W} ${jh.length * ch + 18}" style="min-width:600px" role="img" aria-label="Carte de la puissance par demi-heure">${hm}</svg></div>`;
+    // une journée au choix, demi-heure par demi-heure
+    $('#usages4').innerHTML = `<h3>Ma consommation jour par jour, par demi-heure</h3><label class="sub">Journée : <select id="jourSel">${[...jc].reverse().map(d => `<option value="${d}">${jourNom(d)}</option>`).join('')}</select></label><p class="sub" id="jourTxt"></p><div id="jourGraph"></div>`;
+    const afficherJour = () => {
+      const d = $('#jourSel').value, rows = [];
+      for (let c = 0; c < 48; c++) { const [key, de, a] = demi(d, c), w = C[key], k = w == null ? 0 : w / 2000;
+        rows.push({ v: k, color: 'var(--elec)', tick: c % 2 ? '' : `${c / 2} h`, tip: w == null ? `${de}–${a} : pas de mesure` : `${de}–${a} : ${kw(k, 2)} · ${eur(k * prix)} (${w} W en moyenne)` }) }
+      const tot = sum(rows.map(r => r.v)), manque = rows.filter(r => r.tip.endsWith('pas de mesure')).length;
+      $('#jourTxt').textContent = `${kw(tot)} soit ${eur(tot * prix)} sur la journée${manque ? ` (${manque} demi-heure${manque > 1 ? 's' : ''} sans mesure)` : ''}. Survolez ou touchez une barre pour le détail.`;
+      $('#jourGraph').innerHTML = barres(rows, { H: 220, pasTick: 6, max: Math.max(.5, ...rows.map(r => r.v)) * 1.1 });
+    };
+    $('#jourSel').addEventListener('change', afficherJour);
+    afficherJour();
   } else $('#usagesTxt').textContent = 'La courbe de charge (mesure toutes les 30 minutes) sera affichée dès qu\'elle aura été récupérée.';
 
   // ---------- historique ----------
